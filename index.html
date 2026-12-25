@@ -1,0 +1,29 @@
+Build a complete, responsive web application called "SpeakFluent" designed to help users practice and improve their English speaking skills.
+
+### Core Features:
+1. **Interactive AI Conversation Partner:**
+  - Use the browser's native Web Speech API (`SpeechRecognition` and `SpeechSynthesis`) so users can speak into their microphone and hear the AI tutor reply aloud.
+  - Include a visual microphone button with a pulsing waveform animation while listening.
+  - Display real-time speech-to-text transcription on screen as the user speaks.
+
+2. **Scenario & Topic Selector:**
+- Provide a clean dashboard where users can pick a practice mode before starting:
+  - **Daily Conversation** (casual small talk, ordering food, travel)
+    - **Job Interview** (common HR and behavioral questions)
+    - **Public Speaking & Debate** (expressing opinions clearly)
+    - **Pronunciation & Vocabulary Drills** (repeating tricky sentences)
+  - Allow users to select their proficiency level: Beginner, Intermediate, or Advanced.
+
+3. **Real-Time Feedback & Corrections:**
+- After every user response, display a clean "Tutor Feedback" card alongside the AI's conversational reply.
+  - Highlight grammar mistakes, suggest more natural phrasing, and score fluency/clarity on a scale of 1–10.
+  - Include a "Listen to Better Version" button using text-to-speech so the user can hear how a native speaker would say their sentence.
+
+4. **Progress Tracker & Gamification:**
+- Track daily speaking streaks, total minutes spoken, and new vocabulary words learned using local storage.
+  - Show a summary screen at the end of a 5-minute session with key takeaways and words to review.
+
+### UI/UX & Tech Stack:
+- **Frontend:** React, Tailwind CSS, and Lucide icons.
+- **Design:** Modern, encouraging, and distraction-free interface with a soft blue and white color palette, large readable typography, and mobile-first responsiveness.
+- **Fallback:** Include a text-input box alongside the microphone button in case the user is in a noisy environment or using a browser without microphone permissions.
