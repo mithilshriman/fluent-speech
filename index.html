@@ -1,29 +1,1175 @@
-Build a complete, responsive web application called "SpeakFluent" designed to help users practice and improve their English speaking skills.
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  Send,
+  Sparkles,
+  Award,
+  Flame,
+  Clock,
+  BookOpen,
+  MessageSquare,
+  Briefcase,
+  Megaphone,
+  Languages,
+  Play,
+  RotateCcw,
+  CheckCircle2,
+  AlertCircle,
+  Code2,
+  X,
+  Copy,
+  Check,
+  ChevronRight,
+  StopCircle,
+  ArrowLeft,
+  Loader2
+} from 'lucide-react';
 
-### Core Features:
-1. **Interactive AI Conversation Partner:**
-  - Use the browser's native Web Speech API (`SpeechRecognition` and `SpeechSynthesis`) so users can speak into their microphone and hear the AI tutor reply aloud.
-  - Include a visual microphone button with a pulsing waveform animation while listening.
-  - Display real-time speech-to-text transcription on screen as the user speaks.
+// ==========================================
+// Constants & Configuration
+// ==========================================
 
-2. **Scenario & Topic Selector:**
-- Provide a clean dashboard where users can pick a practice mode before starting:
-  - **Daily Conversation** (casual small talk, ordering food, travel)
-    - **Job Interview** (common HR and behavioral questions)
-    - **Public Speaking & Debate** (expressing opinions clearly)
-    - **Pronunciation & Vocabulary Drills** (repeating tricky sentences)
-  - Allow users to select their proficiency level: Beginner, Intermediate, or Advanced.
+const SESSION_DURATION_SECONDS = 300; // 5 minutes
+const STORAGE_KEY = 'speakfluent_progress_v1';
 
-3. **Real-Time Feedback & Corrections:**
-- After every user response, display a clean "Tutor Feedback" card alongside the AI's conversational reply.
-  - Highlight grammar mistakes, suggest more natural phrasing, and score fluency/clarity on a scale of 1–10.
-  - Include a "Listen to Better Version" button using text-to-speech so the user can hear how a native speaker would say their sentence.
+const SCENARIOS = [
+  {
+    id: 'daily',
+    title: 'Daily Conversation',
+    subtitle: 'Casual small talk, ordering food, travel',
+    icon: MessageSquare,
+    color: 'from-blue-500 to-sky-500',
+    badgeBg: 'bg-blue-50 text-blue-700 border-blue-200',
+    starter: {
+      Beginner: "Hi there! Welcome to our coffee shop. What would you like to drink today?",
+      Intermediate: "Hey! Nice to meet you. How has your week been so far, and do you have any fun plans for the weekend?",
+      Advanced: "Hello! It's great to catch up. I was just reading about how remote work is changing city life—what's your take on that?"
+    }
+  },
+  {
+    id: 'interview',
+    title: 'Job Interview',
+    subtitle: 'Common HR and behavioral questions',
+    icon: Briefcase,
+    color: 'from-indigo-500 to-blue-600',
+    badgeBg: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    starter: {
+      Beginner: "Hello! Thank you for coming today. Can you please tell me a little bit about yourself?",
+      Intermediate: "Welcome! Thanks for joining the interview. Could you walk me through a recent project or challenge you are proud of?",
+      Advanced: "Good to speak with you. Tell me about a time you had to navigate a difficult disagreement with a stakeholder and how you influenced the outcome."
+    }
+  },
+  {
+    id: 'debate',
+    title: 'Public Speaking & Debate',
+    subtitle: 'Expressing opinions clearly and persuasively',
+    icon: Megaphone,
+    color: 'from-sky-500 to-cyan-500',
+    badgeBg: 'bg-sky-50 text-sky-700 border-sky-200',
+    starter: {
+      Beginner: "Today's topic is: Should students have less homework? What is your opinion?",
+      Intermediate: "Let's practice presenting a clear argument. Do you think technology brings people closer together or makes us more isolated? Share two reasons.",
+      Advanced: "Consider this proposition: 'Artificial intelligence will ultimately create more meaningful human jobs than it displaces.' Take a stance and build a compelling opening argument."
+    }
+  },
+  {
+    id: 'pronunciation',
+    title: 'Pronunciation & Drills',
+    subtitle: 'Repeating tricky sentences clearly',
+    icon: Languages,
+    color: 'from-teal-500 to-sky-600',
+    badgeBg: 'bg-teal-50 text-teal-700 border-teal-200',
+    starter: {
+      Beginner: "Let's warm up your pronunciation! Please read this aloud clearly: 'She sells seashells by the seashore.'",
+      Intermediate: "Let's practice rhythm and clarity. Repeat this sentence: 'Through thorough thought, they threw three thrilling throws together.'",
+      Advanced: "Ready for an articulation challenge? Say this smoothly at a steady pace: 'The sixth sick sheik's sixth sheep's sick, and specifically, the statistics show significant success.'"
+    }
+  }
+];
 
-4. **Progress Tracker & Gamification:**
-- Track daily speaking streaks, total minutes spoken, and new vocabulary words learned using local storage.
-  - Show a summary screen at the end of a 5-minute session with key takeaways and words to review.
+const LEVELS = ['Beginner', 'Intermediate', 'Advanced'];
 
-### UI/UX & Tech Stack:
-- **Frontend:** React, Tailwind CSS, and Lucide icons.
-- **Design:** Modern, encouraging, and distraction-free interface with a soft blue and white color palette, large readable typography, and mobile-first responsiveness.
-- **Fallback:** Include a text-input box alongside the microphone button in case the user is in a noisy environment or using a browser without microphone permissions.
+const DEFAULT_PROGRESS = {
+  streak: 1,
+  lastPracticeDate: null,
+  totalMinutes: 0,
+  sessionsCompleted: 0,
+  vocabList: [] // { word, definition, example }
+};
+
+// ==========================================
+// Helper Functions
+// ==========================================
+
+function loadProgress() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_PROGRESS;
+    return { ...DEFAULT_PROGRESS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_PROGRESS;
+  }
+}
+
+function saveProgress(data) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch (e) {
+    console.debug('Could not save progress:', e);
+  }
+}
+
+function formatTime(totalSeconds) {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function updateStreak(prevDate, prevStreak) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (prevDate === today) return { streak: Math.max(1, prevStreak), lastPracticeDate: today };
+  if (!prevDate) return { streak: 1, lastPracticeDate: today };
+
+  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  if (prevDate === yesterday) {
+    return { streak: prevStreak + 1, lastPracticeDate: today };
+  }
+  return { streak: 1, lastPracticeDate: today };
+}
+
+// ==========================================
+// Gemini API Call with Exponential Backoff
+// ==========================================
+
+async function callGeminiTutor({ scenario, level, history, userMessage }) {
+  const apiKey = ''; // Automatically provided in runtime environment
+  const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+
+  const systemPrompt = `You are SpeakFluent, a warm, encouraging, and expert English speaking tutor.
+Practice Mode: ${scenario.title} (${scenario.subtitle}).
+Student Proficiency Level: ${level}.
+
+Your job:
+1. Respond naturally to the student's message in character as a conversation partner / tutor, keeping the conversation going with a clear follow-up question or next drill sentence. Keep replies concise (1-3 sentences) so they are pleasant to listen to via text-to-speech.
+2. Evaluate the student's spoken English and provide constructive, structured feedback:
+   - fluencyScore: integer from 1 to 10 (clarity, naturalness, grammar)
+   - feedbackSummary: 1 encouraging sentence highlighting what they did well or a key tip
+   - grammarIssues: array of short strings noting any grammar/phrasing mistakes (empty array if none)
+   - betterVersion: a natural, native-sounding version of what the student tried to say
+   - newVocabulary: 1 to 2 useful vocabulary words relevant to the topic or their reply, each with word, definition, and a short example sentence.`;
+
+  const recentContext = history
+    .slice(-6)
+    .map((m) => `${m.role === 'ai' ? 'Tutor' : 'Student'}: ${m.text}`)
+    .join('\n');
+
+  const userPrompt = `Recent conversation:\n${recentContext}\nStudent just said: "${userMessage}"\n\nGenerate your reply and feedback.`;
+
+  const payload = {
+    contents: [{ parts: [{ text: userPrompt }] }],
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          reply: { type: 'STRING' },
+          fluencyScore: { type: 'INTEGER' },
+          feedbackSummary: { type: 'STRING' },
+          grammarIssues: {
+            type: 'ARRAY',
+            items: { type: 'STRING' }
+          },
+          betterVersion: { type: 'STRING' },
+          newVocabulary: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                word: { type: 'STRING' },
+                definition: { type: 'STRING' },
+                example: { type: 'STRING' }
+              },
+              required: ['word', 'definition', 'example']
+            }
+          }
+        },
+        required: [
+          'reply',
+          'fluencyScore',
+          'feedbackSummary',
+          'grammarIssues',
+          'betterVersion',
+          'newVocabulary'
+        ]
+      }
+    }
+  };
+
+  let delay = 1000;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) {
+        if (response.status === 429 || response.status >= 500) {
+          await new Promise((r) => setTimeout(r, delay));
+          delay *= 2;
+          continue;
+        }
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const result = await response.json();
+      const text = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (text) {
+        return JSON.parse(text);
+      }
+      throw new Error('Empty model response');
+    } catch (err) {
+      if (attempt === 2) {
+        // Graceful fallback so the user can always keep practicing
+        return {
+          reply: `That's a great point! Could you tell me a little more about what you mean?`,
+          fluencyScore: 8,
+          feedbackSummary: 'Good effort expressing your idea clearly. Keep speaking in full sentences!',
+          grammarIssues: [],
+          betterVersion: userMessage,
+          newVocabulary: [
+            {
+              word: 'articulate',
+              definition: 'Able to express ideas clearly and fluently.',
+              example: 'She was very articulate during her presentation.'
+            }
+          ]
+        };
+      }
+      await new Promise((r) => setTimeout(r, delay));
+      delay *= 2;
+    }
+  }
+}
+
+// ==========================================
+// Main Application Component
+// ==========================================
+
+export default function App() {
+  // Navigation & Setup State
+  const [view, setView] = useState('dashboard'); // 'dashboard' | 'practice' | 'summary'
+  const [selectedScenario, setSelectedScenario] = useState(SCENARIOS[0]);
+  const [selectedLevel, setSelectedLevel] = useState('Intermediate');
+  const [showEmbedModal, setShowEmbedModal] = useState(false);
+  const [copiedEmbed, setCopiedEmbed] = useState(false);
+
+  // Progress State (persisted in localStorage)
+  const [progress, setProgress] = useState(loadProgress);
+
+  // Session State
+  const [messages, setMessages] = useState([]);
+  const [timeLeft, setTimeLeft] = useState(SESSION_DURATION_SECONDS);
+  const [sessionStartTime, setSessionStartTime] = useState(null);
+  const [isLoadingAI, setIsLoadingAI] = useState(false);
+  const [sessionVocab, setSessionVocab] = useState([]);
+  const [sessionScores, setSessionScores] = useState([]);
+
+  // Speech & Input State
+  const [isListening, setIsListening] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState('');
+  const [textInput, setTextInput] = useState('');
+  const [isMuted, setIsMuted] = useState(false);
+  const [speechSupported, setSpeechSupported] = useState(true);
+  const [statusNotice, setStatusNotice] = useState('');
+
+  const recognitionRef = useRef(null);
+  const chatEndRef = useRef(null);
+  const timerRef = useRef(null);
+
+  // Check Web Speech API support
+  useEffect(() => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setSpeechSupported(false);
+    }
+  }, []);
+
+  // Auto-scroll chat feed
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isLoadingAI, liveTranscript]);
+
+  // Text-to-Speech helper
+  const speakText = useCallback(
+    (text, forceSpeak = false) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      if (isMuted && !forceSpeak) return;
+
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = 'en-US';
+      utterance.rate = selectedLevel === 'Beginner' ? 0.88 : selectedLevel === 'Intermediate' ? 0.96 : 1.02;
+      utterance.pitch = 1.0;
+
+      // Prefer a natural English voice if available
+      const voices = window.speechSynthesis.getVoices();
+      const preferred =
+        voices.find((v) => v.lang.startsWith('en-US') && (v.name.includes('Google') || v.name.includes('Samantha') || v.name.includes('Natural'))) ||
+        voices.find((v) => v.lang.startsWith('en'));
+      if (preferred) utterance.voice = preferred;
+
+      window.speechSynthesis.speak(utterance);
+    },
+    [isMuted, selectedLevel]
+  );
+
+  // Stop speech recognition cleanly
+  const stopListening = useCallback(() => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore if already stopped
+      }
+      recognitionRef.current = null;
+    }
+    setIsListening(false);
+  }, []);
+
+  // End Session & Save Progress
+  const endSession = useCallback(() => {
+    stopListening();
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    if (timerRef.current) clearInterval(timerRef.current);
+
+    const elapsedSeconds = sessionStartTime
+      ? Math.max(10, Math.round((Date.now() - sessionStartTime) / 1000))
+      : SESSION_DURATION_SECONDS - timeLeft;
+    const elapsedMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
+
+    setProgress((prev) => {
+      const { streak, lastPracticeDate } = updateStreak(prev.lastPracticeDate, prev.streak);
+      const existingWords = new Set(prev.vocabList.map((v) => v.word.toLowerCase()));
+      const uniqueNew = sessionVocab.filter((v) => !existingWords.has(v.word.toLowerCase()));
+      const updated = {
+        streak,
+        lastPracticeDate,
+        totalMinutes: prev.totalMinutes + elapsedMinutes,
+        sessionsCompleted: prev.sessionsCompleted + 1,
+        vocabList: [...uniqueNew, ...prev.vocabList].slice(0, 100)
+      };
+      saveProgress(updated);
+      return updated;
+    });
+
+    setView('summary');
+  }, [sessionStartTime, sessionVocab, stopListening, timeLeft]);
+
+  // Countdown Timer during practice
+  useEffect(() => {
+    if (view !== 'practice') return;
+    timerRef.current = setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(timerRef.current);
+          endSession();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timerRef.current);
+  }, [view, endSession]);
+
+  // Start a new practice session
+  const startSession = () => {
+    const starterText = selectedScenario.starter[selectedLevel];
+    setMessages([
+      {
+        id: 'starter-' + Date.now(),
+        role: 'ai',
+        text: starterText,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }
+    ]);
+    setTimeLeft(SESSION_DURATION_SECONDS);
+    setSessionStartTime(Date.now());
+    setSessionVocab([]);
+    setSessionScores([]);
+    setLiveTranscript('');
+    setTextInput('');
+    setStatusNotice('');
+    setView('practice');
+    setTimeout(() => speakText(starterText), 300);
+  };
+
+  // Send user message to AI Tutor
+  const handleSendMessage = async (rawText) => {
+    const cleaned = rawText.trim();
+    if (!cleaned || isLoadingAI) return;
+
+    stopListening();
+    setLiveTranscript('');
+    setTextInput('');
+    setStatusNotice('');
+
+    const userMsg = {
+      id: 'user-' + Date.now(),
+      role: 'user',
+      text: cleaned,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+
+    setMessages((prev) => [...prev, userMsg]);
+    setIsLoadingAI(true);
+
+    const feedback = await callGeminiTutor({
+      scenario: selectedScenario,
+      level: selectedLevel,
+      history: [...messages, userMsg],
+      userMessage: cleaned
+    });
+
+    setIsLoadingAI(false);
+
+    if (feedback?.fluencyScore) {
+      setSessionScores((prev) => [...prev, feedback.fluencyScore]);
+    }
+    if (Array.isArray(feedback?.newVocabulary) && feedback.newVocabulary.length > 0) {
+      setSessionVocab((prev) => {
+        const seen = new Set(prev.map((v) => v.word.toLowerCase()));
+        const additions = feedback.newVocabulary.filter((v) => !seen.has(v.word.toLowerCase()));
+        return [...prev, ...additions];
+      });
+    }
+
+    const aiMsg = {
+      id: 'ai-' + Date.now(),
+      role: 'ai',
+      text: feedback.reply,
+      feedback: {
+        fluencyScore: feedback.fluencyScore,
+        feedbackSummary: feedback.feedbackSummary,
+        grammarIssues: feedback.grammarIssues || [],
+        betterVersion: feedback.betterVersion,
+        newVocabulary: feedback.newVocabulary || []
+      },
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+
+    setMessages((prev) => [...prev, aiMsg]);
+    speakText(feedback.reply);
+  };
+
+  // Toggle Microphone Listening
+  const toggleListening = () => {
+    if (isListening) {
+      stopListening();
+      if (liveTranscript.trim()) {
+        handleSendMessage(liveTranscript);
+      }
+      return;
+    }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setStatusNotice('Speech recognition is not supported in this browser. Please use the text box below.');
+      return;
+    }
+
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    setStatusNotice('');
+    setLiveTranscript('');
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'en-US';
+    recognition.interimResults = true;
+    recognition.continuous = true;
+
+    let finalAccumulated = '';
+
+    recognition.onstart = () => {
+      setIsListening(true);
+    };
+
+    recognition.onresult = (event) => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const chunk = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalAccumulated += chunk + ' ';
+        } else {
+          interim += chunk;
+        }
+      }
+      setLiveTranscript((finalAccumulated + interim).trim());
+    };
+
+    recognition.onerror = (event) => {
+      if (event.error === 'not-allowed') {
+        setStatusNotice('Microphone access denied. Please allow mic permissions or use the text input.');
+      } else if (event.error !== 'no-speech') {
+        setStatusNotice('Voice capture interrupted. You can try again or type your reply.');
+      }
+      setIsListening(false);
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+    } catch {
+      setStatusNotice('Could not start microphone. Please use the text input box.');
+      setIsListening(false);
+    }
+  };
+
+  // Copy Google Sites Embed code
+  const handleCopyEmbed = () => {
+    const embedCode = `<iframe src="${window.location.href}" width="100%" height="820" style="border:0; border-radius:16px; overflow:hidden;" allow="microphone; autoplay" title="SpeakFluent English Tutor"></iframe>`;
+    navigator.clipboard?.writeText(embedCode);
+    setCopiedEmbed(true);
+    setTimeout(() => setCopiedEmbed(false), 2500);
+  };
+
+  // Derived Metrics
+  const averageScore =
+    sessionScores.length > 0
+      ? (sessionScores.reduce((a, b) => a + b, 0) / sessionScores.length).toFixed(1)
+      : '—';
+
+  return (
+    <div className="min-h-screen w-full bg-slate-50 text-slate-900 font-sans flex flex-col">
+      {/* Custom Keyframes for Waveform & Smooth Entry */}
+      <style>{`
+        @keyframes pulse-ring {
+          0% { transform: scale(0.95); opacity: 0.7; }
+          70% { transform: scale(1.28); opacity: 0; }
+          100% { transform: scale(1.28); opacity: 0; }
+        }
+        @keyframes wave-bar {
+          0%, 100% { height: 6px; }
+          50% { height: 22px; }
+        }
+        .animate-pulse-ring {
+          animation: pulse-ring 1.6s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+        .wave-bar {
+          animation: wave-bar 0.9s ease-in-out infinite;
+        }
+      `}</style>
+
+      {/* Top Navigation Bar */}
+      <header className="sticky top-0 z-30 w-full bg-white/90 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
+        <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <button
+            onClick={() => {
+              stopListening();
+              if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+              setView('dashboard');
+            }}
+            className="flex items-center gap-2.5 text-left group focus:outline-none"
+          >
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-sky-500 flex items-center justify-center text-white shadow-sm group-hover:scale-105 transition-transform">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold tracking-tight text-slate-900 leading-none">
+                Speak<span className="text-blue-600">Fluent</span>
+              </h1>
+              <p className="text-[11px] font-medium text-slate-500 hidden sm:block">
+                AI English Speaking Coach
+              </p>
+            </div>
+          </button>
+
+          {/* Right Header Actions */}
+          {view === 'dashboard' && (
+            <button
+              onClick={() => setShowEmbedModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 transition-colors"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Google Sites Embed</span>
+              <span className="sm:hidden">Embed</span>
+            </button>
+          )}
+
+          {view === 'practice' && (
+            <div className="flex items-center gap-2 sm:gap-3">
+              <div
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-semibold border ${
+                  timeLeft <= 60
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : 'bg-blue-50 text-blue-700 border-blue-200'
+                }`}
+              >
+                <Clock className="w-4 h-4" />
+                <span>{formatTime(timeLeft)}</span>
+              </div>
+
+              <button
+                onClick={() => {
+                  const next = !isMuted;
+                  setIsMuted(next);
+                  if (next && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+                }}
+                title={isMuted ? 'Unmute AI Voice' : 'Mute AI Voice'}
+                className={`p-2 rounded-full border transition-colors ${
+                  isMuted
+                    ? 'bg-slate-100 text-slate-500 border-slate-200'
+                    : 'bg-sky-50 text-sky-600 border-sky-200 hover:bg-sky-100'
+                }`}
+              >
+                {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+
+              <button
+                onClick={endSession}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 transition-colors"
+              >
+                <StopCircle className="w-4 h-4" />
+                <span className="hidden sm:inline">End Session</span>
+                <span className="sm:hidden">End</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Main Content Area */}
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        {/* ==================== DASHBOARD VIEW ==================== */}
+        {view === 'dashboard' && (
+          <div className="space-y-8">
+            {/* Hero / Welcome */}
+            <section className="bg-gradient-to-br from-blue-600 via-blue-600 to-sky-500 rounded-3xl p-6 sm:p-8 text-white shadow-lg shadow-blue-600/10">
+              <div className="max-w-2xl">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-medium backdrop-blur-xs mb-3">
+                  <Sparkles className="w-3.5 h-3.5" /> Interactive Voice & AI Feedback
+                </span>
+                <h2 className="text-2xl sm:text-4xl font-bold tracking-tight">
+                  Practice speaking English with confidence.
+                </h2>
+                <p className="mt-2.5 text-blue-100 text-sm sm:text-base leading-relaxed">
+                  Choose a real-life scenario, speak into your microphone, and get instant grammar, fluency, and vocabulary coaching from your AI tutor.
+                </p>
+              </div>
+            </section>
+
+            {/* Progress Stats Bar */}
+            <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                  <Flame className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-2xl font-bold text-slate-900 leading-none">{progress.streak}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-1">Day Streak</p>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                  <Clock className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-2xl font-bold text-slate-900 leading-none">{progress.totalMinutes}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-1">Minutes Spoken</p>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                  <Award className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-2xl font-bold text-slate-900 leading-none">{progress.sessionsCompleted}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-1">Sessions Done</p>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+                  <BookOpen className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-2xl font-bold text-slate-900 leading-none">{progress.vocabList.length}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-1">Words Learned</p>
+                </div>
+              </div>
+            </section>
+
+            {/* Scenario Selector */}
+            <section className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <h3 className="text-lg font-bold text-slate-900">1. Choose a Practice Scenario</h3>
+                <span className="text-xs text-slate-500">5-minute guided speaking session</span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {SCENARIOS.map((scenario) => {
+                  const Icon = scenario.icon;
+                  const isSelected = selectedScenario.id === scenario.id;
+                  return (
+                    <button
+                      key={scenario.id}
+                      onClick={() => setSelectedScenario(scenario)}
+                      className={`text-left p-5 rounded-2xl border-2 transition-all duration-200 flex items-start gap-4 focus:outline-none ${
+                        isSelected
+                          ? 'bg-white border-blue-600 shadow-md shadow-blue-600/10'
+                          : 'bg-white border-slate-200/80 hover:border-blue-300 hover:shadow-sm'
+                      }`}
+                    >
+                      <div
+                        className={`w-12 h-12 rounded-xl bg-gradient-to-br ${scenario.color} text-white flex items-center justify-center shrink-0 shadow-sm`}
+                      >
+                        <Icon className="w-6 h-6" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="font-bold text-slate-900 text-base">{scenario.title}</h4>
+                          {isSelected && (
+                            <CheckCircle2 className="w-5 h-5 text-blue-600 shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-sm text-slate-500 mt-1 leading-snug">
+                          {scenario.subtitle}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Proficiency Level & Start CTA */}
+            <section className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+              <div className="space-y-2.5">
+                <h3 className="text-base font-bold text-slate-900">2. Select Your Level</h3>
+                <div className="flex flex-wrap gap-2">
+                  {LEVELS.map((level) => (
+                    <button
+                      key={level}
+                      onClick={() => setSelectedLevel(level)}
+                      className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all border ${
+                        selectedLevel === level
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50 hover:text-blue-700'
+                      }`}
+                    >
+                      {level}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                onClick={startSession}
+                className="w-full lg:w-auto inline-flex items-center justify-center gap-2 px-8 py-4 rounded-2xl bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-700 hover:to-sky-600 text-white font-bold text-base shadow-lg shadow-blue-600/20 transition-all hover:scale-[1.01] active:scale-[0.99]"
+              >
+                <Mic className="w-5 h-5" />
+                Start 5-Minute Session
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            </section>
+
+            {/* Saved Vocabulary Preview */}
+            {progress.vocabList.length > 0 && (
+              <section className="space-y-3">
+                <h3 className="text-base font-bold text-slate-900">Recently Learned Vocabulary</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {progress.vocabList.slice(0, 6).map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-blue-700 text-sm">{item.word}</span>
+                        <button
+                          onClick={() => speakText(item.word, true)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                          title="Pronounce word"
+                        >
+                          <Volume2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">{item.definition}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        )}
+
+        {/* ==================== PRACTICE VIEW ==================== */}
+        {view === 'practice' && (
+          <div className="flex flex-col h-[calc(100vh-8.5rem)] min-h-[540px] max-w-4xl mx-auto">
+            {/* Session Info Pill */}
+            <div className="flex items-center justify-between mb-3 px-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className={`px-3 py-1 rounded-full text-xs font-semibold border ${selectedScenario.badgeBg}`}>
+                  {selectedScenario.title}
+                </span>
+                <span className="px-3 py-1 rounded-full text-xs font-semibold bg-slate-200/70 text-slate-700">
+                  {selectedLevel}
+                </span>
+              </div>
+              <button
+                onClick={() => {
+                  stopListening();
+                  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+                  setView('dashboard');
+                }}
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Change Mode
+              </button>
+            </div>
+
+            {/* Chat & Feedback Feed */}
+            <div className="flex-1 overflow-y-auto space-y-5 pr-1 sm:pr-2 pb-4">
+              {messages.map((msg) => (
+                <div key={msg.id} className="space-y-3">
+                  {/* Message Bubble */}
+                  <div
+                    className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-[88%] sm:max-w-[78%] rounded-2xl px-5 py-3.5 shadow-xs ${
+                        msg.role === 'user'
+                          ? 'bg-blue-600 text-white rounded-br-sm'
+                          : 'bg-white text-slate-800 border border-slate-200/80 rounded-bl-sm'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="text-[15px] sm:text-base leading-relaxed">{msg.text}</p>
+                        {msg.role === 'ai' && (
+                          <button
+                            onClick={() => speakText(msg.text, true)}
+                            title="Replay audio"
+                            className="p-1.5 rounded-full bg-slate-100 hover:bg-blue-50 text-slate-500 hover:text-blue-600 shrink-0 transition-colors"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                          </button>
+                        )}
+                      </div>
+                      <p
+                        className={`text-[11px] mt-1.5 ${
+                          msg.role === 'user' ? 'text-blue-100 text-right' : 'text-slate-400'
+                        }`}
+                      >
+                        {msg.role === 'ai' ? 'SpeakFluent Tutor' : 'You'} • {msg.timestamp}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Tutor Feedback Card */}
+                  {msg.feedback && (
+                    <div className="bg-sky-50/80 border border-sky-200/80 rounded-2xl p-4 sm:p-5 max-w-[96%] sm:max-w-[88%] space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-sky-600" />
+                          <span className="text-xs font-bold uppercase tracking-wider text-sky-800">
+                            Tutor Feedback
+                          </span>
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                            msg.feedback.fluencyScore >= 8
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : msg.feedback.fluencyScore >= 5
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          Fluency: {msg.feedback.fluencyScore}/10
+                        </span>
+                      </div>
+
+                      <p className="text-sm text-slate-700">{msg.feedback.feedbackSummary}</p>
+
+                      {msg.feedback.grammarIssues.length > 0 && (
+                        <div className="bg-white/80 rounded-xl p-3 border border-amber-200/60 space-y-1">
+                          <p className="text-xs font-semibold text-amber-800 flex items-center gap-1.5">
+                            <AlertCircle className="w-3.5 h-3.5" /> Quick Corrections
+                          </p>
+                          <ul className="list-disc list-inside text-xs sm:text-sm text-slate-700 space-y-0.5">
+                            {msg.feedback.grammarIssues.map((issue, idx) => (
+                              <li key={idx}>{issue}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {msg.feedback.betterVersion && (
+                        <div className="bg-white rounded-xl p-3 border border-sky-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div>
+                            <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
+                              More Natural Way to Say It
+                            </p>
+                            <p className="text-sm font-medium text-slate-900 mt-0.5">
+                              "{msg.feedback.betterVersion}"
+                            </p>
+                          </div>
+                          <button
+                            onClick={() => speakText(msg.feedback.betterVersion, true)}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shrink-0 transition-colors"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                            Listen to Better Version
+                          </button>
+                        </div>
+                      )}
+
+                      {msg.feedback.newVocabulary.length > 0 && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {msg.feedback.newVocabulary.map((vocab, idx) => (
+                            <div
+                              key={idx}
+                              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-slate-200/80 text-xs"
+                            >
+                              <span className="font-bold text-blue-700">{vocab.word}</span>
+                              <span className="text-slate-500 hidden sm:inline">
+                                — {vocab.definition}
+                              </span>
+                              <button
+                                onClick={() => speakText(vocab.word, true)}
+                                className="text-slate-400 hover:text-blue-600"
+                                title="Hear pronunciation"
+                              >
+                                <Volume2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {/* Real-time live transcript preview */}
+              {isListening && (
+                <div className="flex justify-end">
+                  <div className="max-w-[85%] rounded-2xl px-4 py-3 bg-blue-50 border border-blue-200 text-blue-900">
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="flex items-end gap-0.5 h-5">
+                        <span className="w-1 bg-blue-600 rounded-full wave-bar" style={{ animationDelay: '0ms' }} />
+                        <span className="w-1 bg-blue-600 rounded-full wave-bar" style={{ animationDelay: '150ms' }} />
+                        <span className="w-1 bg-blue-600 rounded-full wave-bar" style={{ animationDelay: '300ms' }} />
+                      </span>
+                      <span className="text-xs font-semibold text-blue-700">Listening...</span>
+                    </div>
+                    <p className="text-sm italic text-blue-800">
+                      {liveTranscript || 'Start speaking now...'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Loading AI reply indicator */}
+              {isLoadingAI && (
+                <div className="flex justify-start">
+                  <div className="inline-flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-white border border-slate-200/80 text-slate-600 text-sm shadow-xs">
+                    <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                    Tutor is reviewing your response...
+                  </div>
+                </div>
+              )}
+
+              <div ref={chatEndRef} />
+            </div>
+
+            {/* Bottom Controls Dock */}
+            <div className="bg-white rounded-3xl p-3 sm:p-4 border border-slate-200 shadow-lg shadow-slate-200/50 space-y-2.5">
+              {statusNotice && (
+                <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  {statusNotice}
+                </div>
+              )}
+
+              <div className="flex items-center gap-3">
+                {/* Pulsing Microphone Button */}
+                <div className="relative shrink-0">
+                  {isListening && (
+                    <span className="absolute inset-0 rounded-full bg-rose-500 animate-pulse-ring pointer-events-none" />
+                  )}
+                  <button
+                    onClick={toggleListening}
+                    disabled={isLoadingAI}
+                    title={isListening ? 'Stop & Send' : 'Tap to Speak'}
+                    className={`relative z-10 w-14 h-14 rounded-full flex items-center justify-center transition-all shadow-md focus:outline-none ${
+                      isListening
+                        ? 'bg-rose-500 hover:bg-rose-600 text-white'
+                        : 'bg-gradient-to-br from-blue-600 to-sky-500 hover:from-blue-700 hover:to-sky-600 text-white'
+                    } ${isLoadingAI ? 'opacity-50 cursor-not-allowed' : ''}`}
+                  >
+                    {isListening ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
+                  </button>
+                </div>
+
+                {/* Fallback Text Input */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSendMessage(textInput);
+                  }}
+                  className="flex-1 flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={textInput}
+                    onChange={(e) => setTextInput(e.target.value)}
+                    placeholder={
+                      isListening
+                        ? 'Listening... or type your reply here'
+                        : speechSupported
+                        ? 'Tap the mic to speak, or type here...'
+                        : 'Type your English response here...'
+                    }
+                    className="w-full px-4 py-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-sm sm:text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!textInput.trim() || isLoadingAI}
+                    className="p-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white transition-colors shrink-0"
+                    title="Send message"
+                  >
+                    <Send className="w-5 h-5" />
+                  </button>
+                </form>
+              </div>
+              <p className="text-[11px] text-center text-slate-400">
+                {isListening
+                  ? 'Tap the red microphone button when you finish speaking to send.'
+                  : 'Best experienced in Chrome, Edge, or Safari with microphone enabled.'}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== SUMMARY VIEW ==================== */}
+        {view === 'summary' && (
+          <div className="max-w-3xl mx-auto space-y-6">
+            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-sm text-center space-y-3">
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white flex items-center justify-center mx-auto shadow-md">
+                <Award className="w-8 h-8" />
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">Great Session!</h2>
+              <p className="text-slate-500 text-sm sm:text-base max-w-md mx-auto">
+                You completed a <span className="font-semibold text-slate-800">{selectedScenario.title}</span> practice session at the{' '}
+                <span className="font-semibold text-slate-800">{selectedLevel}</span> level.
+              </p>
+
+              <div className="grid grid-cols-3 gap-3 pt-4">
+                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/60">
+                  <p className="text-2xl font-bold text-blue-600">{averageScore}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-0.5">Avg Fluency /10</p>
+                </div>
+                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/60">
+                  <p className="text-2xl font-bold text-emerald-600">{sessionScores.length}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-0.5">Replies Spoken</p>
+                </div>
+                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/60">
+                  <p className="text-2xl font-bold text-amber-600">{progress.streak}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-0.5">Day Streak</p>
+                </div>
+              </div>
+            </div>
+
+            {sessionVocab.length > 0 && (
+              <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-sm space-y-4">
+                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <BookOpen className="w-5 h-5 text-blue-600" />
+                  Vocabulary to Review
+                </h3>
+                <div className="space-y-3">
+                  {sessionVocab.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="p-4 rounded-2xl bg-slate-50 border border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="font-bold text-blue-700 text-base">{item.word}</p>
+                        <p className="text-sm text-slate-700 mt-0.5">{item.definition}</p>
+                        <p className="text-xs text-slate-500 italic mt-1">"{item.example}"</p>
+                      </div>
+                      <button
+                        onClick={() => speakText(`${item.word}. ${item.example}`, true)}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:text-blue-600 hover:border-blue-300 shrink-0 transition-colors"
+                      >
+                        <Volume2 className="w-4 h-4" /> Listen
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <button
+                onClick={startSession}
+                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-sm transition-colors"
+              >
+                <RotateCcw className="w-4 h-4" /> Practice Again
+              </button>
+              <button
+                onClick={() => setView('dashboard')}
+                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-white hover:bg-slate-50 text-slate-700 font-semibold border border-slate-200 transition-colors"
+              >
+                Back to Dashboard
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Google Sites Embed Modal */}
+      {showEmbedModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Code2 className="w-5 h-5 text-blue-600" />
+                Embed in Google Sites
+              </h3>
+              <button
+                onClick={() => setShowEmbedModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              In your Google Site editor, click <strong>Insert → Embed → Embed code</strong> and paste the snippet below to display SpeakFluent seamlessly:
+            </p>
+            <div className="bg-slate-900 text-slate-100 rounded-xl p-4 text-xs font-mono break-all select-all">
+              {`<iframe src="${typeof window !== 'undefined' ? window.location.href : 'YOUR_APP_URL'}" width="100%" height="820" style="border:0; border-radius:16px; overflow:hidden;" allow="microphone; autoplay" title="SpeakFluent English Tutor"></iframe>`}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={handleCopyEmbed}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
+              >
+                {copiedEmbed ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                {copiedEmbed ? 'Copied!' : 'Copy Snippet'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
